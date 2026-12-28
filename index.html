@@ -106,6 +106,15 @@ h2{margin:0;color:#f0c67d;font-size:23px}
 #panel:has(#realmCanvas){width:min(540px,94vw)}
 #panel:has(#realmCanvas) p{font-size:14px;margin:4px auto}
 @media(max-height:650px){#realmCanvas{width:116px;height:116px;float:left;margin:4px 13px 4px 0}#panel:has(#realmCanvas) button{clear:both;margin-top:4px;padding:6px}#panel:has(#realmCanvas){padding:12px 16px}}
+#boon:not(:empty){color:#a5efc6;font-size:13px;margin-top:5px}
+#danger{display:flex;align-items:center;position:absolute;left:51.5%;translate:-50%;top:calc(25px + 60px * var(--s));scale:var(--s);transform-origin:top center;white-space:nowrap;background:linear-gradient(#622d21f7,#291619f7);border:1px solid #e18756;box-shadow:0 2px 12px #0008;border-radius:4px}
+#danger button{padding:6px 11px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:bold}
+#danger strong{font:900 19px Georgia;color:#ff9d62}
+#danger b{font:13px Georgia;padding:1px 4px;border:1px solid #edc78d;border-radius:3px;background:#241312;color:#ffe6af}
+#intercept{border-left:1px solid #f7b27866;color:#ffe299}
+#intercept:disabled{opacity:.45}
+#danger:not([hidden])~#message{top:max(18%,calc(28px + 98px * var(--s)))}
+@media(max-width:680px){#danger{top:106px;left:auto;right:12px;transform-origin:top right;translate:none}#danger:not([hidden])~#message{top:135px}}
 #viewer{position:fixed;inset:0;z-index:6;background:radial-gradient(ellipse at 55% 42%,#615749 0%,#262724 34%,#0a1117 83%);color:#f6ebd8;cursor:grab}
 #viewer canvas{position:absolute}
 #modelTitle{position:absolute;left:4vw;top:6vh;font-size:clamp(22px,3vw,48px);font-weight:bold}
@@ -130,7 +139,8 @@ h2{margin:0;color:#f0c67d;font-size:23px}
  <div id="stock" class="surface"><div id="goods"></div><button id="population" title="จำนวนชาวเมืองและที่พัก · รับชาวบ้านที่ศาลากลาง"></button></div>
  <div id="cycle"><div id="sun"></div><div id="timer"></div><button id="raid" title="หัวเมืองและส่วย · M">หัวเมือง</button></div>
  <div id="tools"><button id="speed" title="ความเร็วเวลา">1×</button><button id="help" title="วิธีเล่น">?</button><button id="pause" title="หยุดเกมและบันทึก (Esc)">Ⅱ</button></div>
- <div id="goal"><button id="city"></button><div id="quest"></div></div>
+ <div id="goal"><button id="city"></button><div id="quest"></div><div id="boon"></div></div>
+ <div id="danger" hidden><button id="focusDanger" title="ไปดูจุดอันตราย"><strong>!</strong><span id="alarm"></span> <b>J</b></button><button id="intercept" title="ส่งขุนอินทร์ไปสกัด">สกัด <b>T</b></button></div>
  <div id="message"></div>
  <div id="map"><canvas id="mini" width="336" height="336" title="คลิกเพื่อเลื่อนมุมมอง"></canvas><span>✦</span></div>
  <div id="quick"><button id="mode"></button><button id="idle" title="เลือกคนว่างทีละคน · Z"></button><button id="army" title="เลือกขุนศึกกับพลหอกทั้งหมด · 2"></button><button id="rescue" title="ไปดูผู้พลัดถิ่นกลุ่มถัดไป · G"></button></div>
@@ -4005,7 +4015,8 @@ window.CONFIG={
  windup:knob(.15,.1,.4,.01),swing:knob(.16,.08,.3,.01),recovery:knob(.22,.12,.4,.01),
  reach:knob(3.35,2,4,.05),sweep:knob(148,80,200),work:knob(2.7,1,6,.1),
  wood:knob(8,1,20),food:knob(7,1,20),ore:knob(5,1,20),
- firstNight:knob(155,60,300),peace:knob(105,45,260),
+ firstNight:knob(90,60,300),peace:knob(65,45,260),
+ firstHunt:knob(12,8,30),huntGap:knob(20,16,36),warning:knob(4,2,6),
  recruit:knob(5,1,20),train:knob(6,1,20)
 };
 const tune=new Proxy(CONFIG,{get:(o,k)=>o[k].value});
@@ -5110,7 +5121,7 @@ function refund(cost){cost.forEach((n,i)=>bag[i]+=n)}
 const workingAt=t=>workers().filter(u=>u.task.to===t);
 function order(o,type,to=null){
  if(o.task.type==='train'&&type!=='completed')refund(trainCost);
- o.working=false;o.task={type,to};o.pathGoal=null;o.steps=[];o.t=0;o.engaged=null;
+ o.fleeUntil=0;o.working=false;o.task={type,to};o.pathGoal=null;o.steps=[];o.t=0;o.engaged=null;
  if(type==='move')effect('wave',to,'#aee8ad',.46,.7);
  if(o.load)o.store=null
 }
@@ -5236,14 +5247,14 @@ function workerTick(u,dt){
  if(!walkTo(u,to,to.r+.86,dt))return;
  u.working=true;u.t+=dt;
  if(type==='build'){
-  to.project.work+=dt;
+  to.project.work+=dt*(blessingIs('build')?1.5:1);
   if(to.project.work>=to.project.required)finishProject(to)
  }else if(type==='repair'&&u.t>2){
   to.hp=min(to.max,to.hp+155);flash(to);order(u,'idle')
  }else if(type==='train'&&u.t>=tune.train){
   changeRole(u,'guard')
  }else if(type==='harvest'&&u.t>=tune.work){
-  const id=to.source,qty=[tune.wood,tune.food,tune.ore][id]+(to.kind==='farm'?to.level*4:0);
+  const id=to.source,qty=[tune.wood,tune.food,tune.ore][id]+(blessingIs('harvest')?3:0)+(to.kind==='farm'?to.level*4:0);
   u.load={id,qty};u.working=false;u.t=0;bundleArt(u,id);burst(u,'#f4cb6c',3)
  }
 }
@@ -5359,7 +5370,7 @@ function raidTick(dt){
   const o=giveUnit(day>=2&&spawned%4===2?'brute':'ghost',from.x+1.21,from.z+.8);
   o.zone=from.zone;o.retake=spawned%3!==2;spawned++;left=1.84
  }
- if(spawned>=mobilized&&!enemies.some(o=>!o.anchor&&o.hp>0)){
+ if(spawned>=mobilized&&!enemies.some(fieldArmy)){
   phase='day';day++;left=tune.peace;ring();say('ต้านทัพสำเร็จ · สำรวจหัวเมืองเพื่อยึดธง',3.6)
  }
 }
@@ -5399,7 +5410,7 @@ function realmMap(){
 let direct=false,champ,loot=[],cursorMove=false;
 const newChampion=()=>({level:1,xp:0,points:0,mana:84,tonics:3,blade:0,mail:0,str:0,spirit:0,blink:0,nova:0,heal:0});
 const maxMana=()=>80+champ.spirit*18+champ.level*4;
-const power=()=>32+champ.str*6+champ.blade+(champ.level-1)*3;
+const power=()=>Math.round((32+champ.str*6+champ.blade+(champ.level-1)*3)*(blessingIs('battle')?1.3:1));
 const nextLevel=()=>60+40*(champ.level-1);
 function gainXP(n){
  champ.xp+=n;
@@ -5513,6 +5524,168 @@ function heroSheet(){
  show('character','ขุนอินทร์ • ดาบคู่',text,[...opts,['กลับสู่เกม',resume]])
 }
 
+// Hunts run on their own clock, including before the first settlement.
+const makeEvents=()=>({next:tune.firstHunt,warning:null,pack:0,blessing:null,boonIn:null});
+let events;
+const hunters=()=>enemies.filter(o=>o.hunter&&alive(o));
+const fieldArmy=o=>!o.anchor&&!o.hunter&&alive(o);
+const interval=()=>tune.huntGap-2*townAge();
+const huntLimit=()=>min(5,2+townAge());
+const blessingIs=name=>events?.blessing?.kind===name;
+const boons={
+ harvest:'ป่าอุดม · เก็บของเพิ่ม 3 ต่อเที่ยว',
+ build:'ช่างอาสา · ก่อสร้างเร็วขึ้น 50%',
+ heal:'สมุนไพรป่า · ทุกคนฟื้น 3 HP/วิ',
+ battle:'ขวัญทัพ · ฮีโร่และพลหอกโจมตีแรงขึ้น 30%'
+};
+function bless(){
+ const cycle=['harvest','heal','build','battle'];
+ let kind=cycle[(events.pack-1)%cycle.length];
+ if(kind==='build'&&!structures.some(isSite))kind='harvest';
+ events.blessing={kind,left:10};events.boonIn=null;
+ sound(553,.3,.024,812,'sine')
+}
+function choosePrey(){
+ const labor=workers();
+ const busy=labor.filter(u=>u.load||u.task.type==='harvest'||u.task.type==='build');
+ const candidates=busy.length?busy:labor.length?labor:allies();
+ if(!candidates.length)return null;
+ const sorted=candidates.sort((a,b)=>dist(b,rallyPoint())-dist(a,rallyPoint()));
+ return sorted[events.pack%min(3,sorted.length)]
+}
+function ambushSpot(target){
+ // Prefer a passable flank outside the work group. Check the path before signalling.
+ const origin=atan2(target.x-rallyPoint().x,target.z-rallyPoint().z);
+ const friendly=allies(),spots=[];
+ for(let k=0;k<32;k++){
+  const a=origin+(k%2?1:-1)*Math.ceil(k/2)*PI/16,r=7.5+k%3;
+  const x=Math.round((target.x+sin(a)*r)*2)/2,z=Math.round((target.z+cos(a)*r)*2)/2;
+  if(!walk[cell(x,z)]||coast(x,z)>-.065||east(x,z)||north(x,z))continue;
+  const p=pt(x,z);
+  if(closest(p,friendly,4.8)||closest(p,structures,4.2)||closest(p,enemies,1.8))continue;
+  spots.push(p)
+ }
+ for(const p of spots){
+  const path=routeTo(p,target,1.4);
+  if(path.length&&dist(path[0],target)<1.8)return p
+ }
+ return null
+}
+function warnHunt(){
+ const target=choosePrey(),spot=target&&ambushSpot(target);
+ if(!spot){events.next=tune.warning+1;return}
+ const age=townAge(),index=events.pack+1;
+ const brute=age>=2&&index%3===0;
+ const size=age===0?1:age===1?1+index%2:age===2?2:2+index%2;
+ const count=min(size,huntLimit()-hunters().length);
+ events.warning={...spot,count,brute,targetId:target.id};
+ effect('wave',spot,'#ff6750',1.23,2.6);
+ sound(151,.65,.059,54,'triangle')
+}
+function releaseHunt(){
+ const w=events.warning;
+ for(let i=0;i<w.count;i++){
+  const a=i*TAU/w.count;
+  const e=giveUnit(w.brute&&i===0?'brute':'ghost',w.x+(i?sin(a)*1.3:0),w.z+(i?cos(a)*1.3:0));
+  e.hunter=true;e.preyId=w.targetId;
+  e.speed=e.brute?2.9:3.45;
+  burst(e,'#ff664e',11);effect('wave',e,'#ff8472',.68,1.5)
+ }
+ events.warning=null;events.pack++;
+ events.next=interval();events.boonIn=events.next/2;
+ sound(107,.33,.069,42,'sawtooth')
+}
+function huntTick(o,dt){
+ // Bodyguards can intercept, otherwise the hunter stays on a moving villager.
+ const party=allies();
+ let prey=party.find(u=>u.id===o.preyId);
+ if(!prey||!civilian(prey)){
+  prey=closest(o,party.filter(civilian))||closest(o,party);
+  o.preyId=prey?.id
+ }
+ const guard=closest(o,party.filter(u=>!civilian(u)),3.7);
+ const target=guard||prey||bell;
+ if(target)attackToward(o,target,dt)
+}
+function eventTick(dt){
+ if(events.blessing){
+  if(blessingIs('heal'))for(const u of allies())u.hp=min(u.max,u.hp+3*dt);
+  if((events.blessing.left-=dt)<=0)events.blessing=null
+ }
+ if(held()===4||phase==='peace'||done){events.warning=null;events.boonIn=null;return}
+ if(peaceful)return;
+ if(events.boonIn!==null&&(events.boonIn-=dt)<=0)bless();
+ if(!events.warning&&hunters().length>=huntLimit())return;
+ events.next-=dt;
+ if(!events.warning&&events.next<=tune.warning)warnHunt();
+ if(events.warning&&events.next<=0)releaseHunt()
+}
+function dangerPoint(){
+ return events.warning||closest(rallyPoint(),hunters())||closest(rallyPoint(),enemies.filter(fieldArmy))
+}
+function showDanger(){
+ const point=dangerPoint();
+ if(!point)return;
+ cancelPlacement();if(direct)switchTown(false);
+ center(point)
+}
+function intercept(){
+ const point=dangerPoint();
+ if(!point)return;
+ if(!alive(hero))return say('รอขุนอินทร์คืนชีพ');
+ order(hero,point.foe?'attack':'move',point.foe?point:pt(point.x,point.z));
+ say('ขุนอินทร์กำลังไปสกัดศัตรู')
+}
+function eventUI(){
+ const w=events.warning,pack=hunters(),force=enemies.filter(fieldArmy);
+ const danger=w||pack.length||force.length;
+ $('danger').hidden=!danger;
+ if(danger){
+  const text=w?(w.brute?'ยักษ์นำฝูง':'ผีพราย')+' '+w.count+' ตน · '+(peaceful?'พักศึก':Math.ceil(events.next)+' วิ')
+   :pack.length?'อสูรไล่ล่า · '+pack.length+' ตน':'ทัพบุก · '+force.length+' ตน';
+  put('alarm',text);
+  $('intercept').disabled=!alive(hero);
+ }
+ const boon=events.blessing;
+ put('boon',boon?'✦ '+boons[boon.kind]+' · '+Math.ceil(boon.left)+' วิ':'')
+}
+function markDanger(){
+ const w=events.warning,phase=clock*4,pulse=.5+.5*sin(phase);
+ const points=w?[w,...hunters()]:hunters();
+ if(!points.length)return;
+ mini.save();
+ for(const o of points){
+  const r=o===w?1.8+.43*pulse:1.05+.19*pulse;
+  circle(o.x,o.z,.15,r,'#ff5c45',2.4);
+  mini.lineWidth=2.6;mini.strokeStyle='#ff693e';mini.beginPath();
+  mini.arc(mapX(o.x,o.z),mapY(o.x,o.z),10+9*pulse,0,TAU);mini.stroke()
+ }
+ mini.restore();
+ const preyIds=new Set(points.map(o=>o===w?w.targetId:o.preyId));
+ for(const u of workers())if(preyIds.has(u.id)){
+  circle(u.x,u.z,.17,.92,'#ffa13a',2);
+  if(!(u.fleeUntil>clock))textAt('▼',...project(u.x,u.z,3.11+.18*pulse),'#ffae42',12)
+ }
+ if(w){
+  circle(w.x,w.z,.22,1.44,'#ffb968',3,-PI/2,-PI/2+TAU*clamp(events.next/tune.warning));
+  textAt('! '+Math.ceil(events.next),...project(w.x,w.z,1.74),'#ffb896',18,true)
+ }
+}
+// A worker briefly seeks cover without losing the job or dropping supplies.
+function seekCover(u){
+ if(u.task.type==='move'||clock<(u.fleeAgain||0))return;
+ u.fleeUntil=clock+3.4;u.fleeAgain=clock+8;
+ word(u,'หนีภัย','#ffb79e',3.9)
+}
+function fleeing(u,dt){
+ if(!(u.fleeUntil>clock))return false;
+ const defenders=allies().filter(v=>!civilian(v));
+ const refuge=closest(u,defenders,11)||(townAge()?bell:closest(u,defenders));
+ if(!refuge)return false;
+ if(walkTo(u,refuge,refuge.site?refuge.r+1.1:1.8,dt))u.fleeUntil=0;
+ return true
+}
+
 // Combat and economy advance on the same clock. Orders belong to individual actors.
 const STEP=1/30;
 
@@ -5521,7 +5694,7 @@ function hurt(o,n){
  if(o===hero)n=max(1,n-champ.mail);
  o.hp=max(0,o.hp-n);o.blink=clock+.11;
  word(o,'−'+n,o.foe?'#ffdb86':'#ff8a72',o.site?o.h:2.48);burst(o,o.foe?'#92f7ff':'#ff854d',4);
- if(o.hp>0)return;
+ if(o.hp>0){if(civilian(o))seekCover(o);return}
  if(o===bell&&o.level){endScreen(false);return}
  if(o.site){say(titleOf(o)+' ถูกทำลาย');removeSite(o);return}
  if(o.foe){kills++;slain(o);bag[2]+=o.boss?12:1;burst(o,'#62dada',8)}
@@ -5561,7 +5734,8 @@ function hitFrame(o,dt){
   const flash=effect('slash',o,o.foe?'#8ceadb':'#ffe8a0',.25,1.73);flash.angle=h.angle;
   if(alive(h.target)&&dist(o,h.target)<(h.target.r||0)+2.68){
    const training=max(1,...built('barracks').map(b=>b.level));
-   hurt(h.target,o.foe?o.boss?23:o.brute?14:8:14+5*training);
+   const damage=o.foe?o.boss?23:o.brute?14:o.hunter&&!townAge()?5:8:Math.round((14+5*training)*(blessingIs('battle')?1.3:1));
+   hurt(h.target,damage);
    sound(o.foe?105:267,.118,.014,45,'sawtooth')
   }
  }
@@ -5575,6 +5749,7 @@ function unitTick(o,dt){
  hitFrame(o,dt);
  if(o.hit||o.attack>.19||o.swing||o.dash)return;
  if(o.foe){
+  if(o.hunter){huntTick(o,dt);return}
   const roaming=!!o.anchor;
   const target=closest(o,allies(),roaming?5.7:4.7)||(!roaming&&closest(o,structures,4.4));
   if(target&&(!roaming||dist(target,o.anchor)<8.3))attackToward(o,target,dt);
@@ -5588,6 +5763,7 @@ function unitTick(o,dt){
  if(townAge()&&dist(o,bell)<5.8)o.hp=min(o.max,o.hp+dt*3.6);
  if(o===hero&&direct&&directControl(o,dt))return;
  const {type,to}=o.task;
+ if(civilian(o)&&fleeing(o,dt))return;
  if(civilian(o)&&(o.load||['harvest','build','train','repair'].includes(type))){workerTick(o,dt);return}
  if(type==='move'){
   if(walkTo(o,to,.47,dt)||!o.steps.length&&dist(o,to)<1.12)order(o,'idle');
@@ -5620,7 +5796,7 @@ function tick(dt){
  clock+=dt;
  if(!started)return;
  if(!townAge()&&!squad.length){giveUnit('worker',hero.x+1,hero.z);say('ผู้พลัดถิ่นหนึ่งคนมาช่วยตั้งเมือง')}
- raidTick(dt);heroTick(dt);night=mix(night,phase==='raid'?1:phase==='day'&&!peaceful?clamp((20-left)/20):0,dt*1.42);
+ raidTick(dt);eventTick(dt);heroTick(dt);night=mix(night,phase==='raid'?1:phase==='day'&&!peaceful?clamp((20-left)/20):0,dt*1.42);
  if(hero.hp<=0&&(hero.wake-=dt)<=0){const spawn=townAge()?pt(bell.x+3.5,bell.z+1):squad[0]||pt(1,0);discard(hero.obj);hero=giveUnit('hero',spawn.x,spawn.z);hero.max+=22*(champ.level-1);hero.hp=hero.max;flash(hero)}
  if(townAge()&&bell.queue.length&&(bell.queue[0]-=dt)<=0){
   bell.queue.shift();const u=giveUnit('worker',bell.x+1,bell.z+3.38);
@@ -5664,7 +5840,7 @@ function reset(){
    const g=giveUnit(i===2&&j===2?'brute':'ghost',n.x+j*1.33-1.44,n.z+2.35);g.anchor=pt(g.x,g.z);g.zone=i-1
   }
  }
- champ=newChampion();loot=[];direct=cursorMove=false;resetFront();
+ events=makeEvents();champ=newChampion();loot=[];direct=cursorMove=false;resetFront();
  dialog='';$('modal').hidden=true;select([squad[0]]);
  Object.assign(cameraTarget,pt(-4,0));zoom=41;setView(true);ui(true)
 }
@@ -5890,6 +6066,11 @@ function input(){
    else if(placing||buildingMenu)cancelPlacement();else menu();return
   }
   if(paused)return;
+  if(k==='KeyJ'||k==='KeyT'){
+   e.preventDefault();if(e.repeat)return;
+   if(k==='KeyJ')showDanger();else intercept();
+   return
+  }
   if(['Digit1','Tab','KeyM','KeyI'].includes(k)){
    e.preventDefault();if(e.repeat)return;
    if(k==='KeyM')realmMap();else if(k==='KeyI')heroSheet();else if(k==='Tab'&&direct)switchTown();else switchHero();
@@ -5953,6 +6134,7 @@ function art(k){
  return '<svg viewBox="0 0 64 64" fill="#e7bb65" stroke="#ffdf9d" stroke-width=".6">'+glyph+'</svg>'
 }
 function workerState(u){
+ if(u.fleeUntil>clock)return 'กำลังหนีภัย';
  const t=u.task;
  if(u.load)return 'ขน'+goods[u.load.id]+' '+u.load.qty+(townAge()?' กลับคลัง':' ให้ขุนอินทร์');
  if(t.type==='harvest')return jobs[t.to.source]+' • '+(u.working?'กำลังทำงาน':'เดินทาง');
@@ -6019,7 +6201,7 @@ function actions(){
 const idleCount=()=>workers().filter(u=>u.task.type==='idle'&&!u.load).length;
 const taskCount=i=>workers().filter(u=>u.task.type==='harvest'&&u.task.to.source===i).length;
 function quest(){
- if(phase==='raid')return 'ป้องกันเมืองและธง · เหลือ '+(mobilized-spawned+enemies.filter(e=>!e.anchor).length)+' ตัว';
+ if(phase==='raid')return 'ป้องกันเมืองและธง · เหลือ '+(mobilized-spawned+enemies.filter(fieldArmy).length)+' ตัว';
  if(!townAge()){
   if(bell)return 'ก่อสร้างศาลากลาง '+progress(bell)+'%<br><em>'+(workingAt(bell).length?'คลิกโครงสร้างเพื่อเพิ่มช่าง':'เลือกชาวบ้านแล้วคลิกขวาที่โครงสร้าง')+'</em>';
   if(placing)return 'เลือกทำเลศาลากลาง<br><em>คลิกพื้นสีเขียวเพื่อเริ่มสร้าง</em>';
@@ -6077,9 +6259,11 @@ function ui(force=false){
  put('population','<i>'+art('group')+'</i><b>'+squad.length+(townAge()?'/'+capacity():'')+'</b><small>ประชากร</small>');
  put('idle','คนว่าง <b>'+idleCount()+'</b>');put('army','กองทัพ <b>'+allies().filter(u=>!civilian(u)).length+'</b>');put('rescue','ช่วยคน <b>'+savedPeople+'/3</b>');
  put('city',!townAge()?'◆ ตั้งถิ่นฐาน':'◆ '+ages[bell.level]+'อโยธยา  '+['','Ⅰ','Ⅱ','Ⅲ'][bell.level]);put('quest',quest());
+ eventUI();
  put('sun','<i>'+(phase==='raid'?'☽':'☀')+'</i>');
  const s=Math.ceil(max(0,left));
- put('timer',!townAge()?'<small>ก่อนศึก</small><b>ตั้งเมือง</b>':'<small>'+(phase==='raid'?'ยามราตรี':phase==='peace'?'รุ่งอรุณ':'ทัพบุกใน')+'</small><b>'+(phase==='day'&&peaceful?'พักศึก':phase==='day'?floor(s/60)+':'+String(s%60).padStart(2,'0'):phase==='raid'?'ทัพ '+day:'✦')+'</b>');
+ const countdown=peaceful?'พักศึก':hunters().length>=huntLimit()?'กำลังบุก':Math.ceil(events.next)+' วิ';
+ put('timer',!townAge()?'<small>'+(started?'อสูรระลอกถัดไป':'อสูรบุกหลังสั่งงาน')+'</small><b>'+countdown+'</b>':'<small>'+(phase==='raid'?'ยามราตรี':phase==='peace'?'รุ่งอรุณ':'ทัพใหญ่ใน')+'</small><b>'+(phase==='day'&&peaceful?'พักศึก':phase==='day'?floor(s/60)+':'+String(s%60).padStart(2,'0'):phase==='raid'?'ทัพ '+day:'✦')+'</b>');
  put('raid',townAge()?'ธง '+held()+'/4 · M':'แผนที่ · M');
  put('speed',speed+'×');$('design').classList.toggle('active',buildingMenu||!!placing);
  if(toastTime<=clock)$('message').textContent='';
@@ -6088,6 +6272,7 @@ function ui(force=false){
  put('hint',direct?'WASD เดิน · คลิกโจมตี · คลิกขวาใช้สกิล · F พลหอกตาม':guide)
 }
 function wire(){
+ $('focusDanger').onclick=showDanger;$('intercept').onclick=intercept;
  heroButtons();
  $('design').querySelector('span').innerHTML=art('build');
  for(let i=0;i<3;i++){const b=document.createElement('button');b.id='amount'+i;b.title=goods[i]+' ในคลัง · จำนวนคนทำงาน · คลิกเพื่อดูแหล่งงาน';b.onclick=()=>{if(direct)switchTown(false);const o=nodes.find(n=>n.source===i);center(o);inspect(o);ui(true)};$('goods').append(b)}
@@ -6249,7 +6434,7 @@ function overlay(){
   const rect=[pressed.x,pressed.y,pointer.x-pressed.x,pointer.y-pressed.y];
   ctx.fillStyle='#67ba9526';ctx.strokeStyle='#c9ffe1';ctx.lineWidth=1.5;ctx.fillRect(...rect);ctx.strokeRect(...rect)
  }
- drawMap()
+ drawMap();markDanger()
 }
 function render(dt){
  for(const b of structures)if(!b.level&&b.stage!==constructionStage(b))paintSite(b);
@@ -6267,14 +6452,14 @@ function saveTown(){
  const point=o=>pt(o.x,o.z);
  const ref=t=>!t?null:t.flag?{f:t.index}:t.site?{b:structures.indexOf(t)}:landmarks.includes(t)?{n:t.id}:t.rig?{u:t.id}:point(t);
  function unit(o){
-  const {kind,x,z,hp,max,id,anchor,zone,retake,load,wake,heading,t}=o;
-  return {kind,x,z,hp,max,id,anchor,zone,retake,load,wake,heading,t,type:o.task.type,goal:ref(o.task.to)}
+  const {kind,x,z,hp,max,id,anchor,zone,retake,hunter,preyId,fleeUntil,fleeAgain,speed,load,wake,heading,t}=o;
+  return {kind,x,z,hp,max,id,anchor,zone,retake,hunter,preyId,fleeUntil,fleeAgain,speed,load,wake,heading,t,type:o.task.type,goal:ref(o.task.to)}
  }
  const sites=structures.map(b=>{
   const {kind,x,z,level,hp,max,queue,project}=b;return {kind,x,z,level,hp,max,queue,project}
  });
  const units=[hero,...squad,...enemies].map(unit);
- const data={version:2,champ,direct,loot,payday,mobilized,front:flags.map(f=>[f.ours,f.charge]),sites,units,bag,day,phase,clock,night,spawned,left,kills,done,started,peaceful,nextId,seed,zoom,cameraTarget,freed:refuges.map(n=>n.rescued)};
+ const data={version:2,events,champ,direct,loot,payday,mobilized,front:flags.map(f=>[f.ours,f.charge]),sites,units,bag,day,phase,clock,night,spawned,left,kills,done,started,peaceful,nextId,seed,zoom,cameraTarget,freed:refuges.map(n=>n.rescued)};
  try{localStorage.setItem(saveKey,JSON.stringify(data));return true}catch{return false}
 }
 function readSave(){try{const d=JSON.parse(localStorage.getItem(saveKey));return d?.version===2&&Array.isArray(d.sites)&&(!d.sites.length||d.sites[0].kind==='hall')&&d.units[0].kind==='hero'?d:null}catch{return null}}
@@ -6304,6 +6489,7 @@ function loadTown(data){
  }
  data.front.forEach(([ours,charge],i)=>{Object.assign(flags[i],{ours,charge});paintFlag(flags[i])});
  ({champ,direct,loot,payday,mobilized,bag,day,phase,clock,night,spawned,left,kills,done,started,peaceful,nextId,seed,zoom}=data);
+ events=data.events||makeEvents();
  Object.assign(cameraTarget,data.cameraTarget);select(direct?[hero]:[]);setView(true);ui(true);say('กลับสู่เมืองที่บันทึกไว้แล้ว')
 }
 function show(name,head,body,buttons){
@@ -6321,10 +6507,10 @@ function askReset(){
 }
 function menu(help=false,info=''){
  const data=readSave();
- if(help)return show('help','บัญชาอโยธยา','<ul><li>คลิกคนหรือลากกรอบเลือกกลุ่ม กด Shift เพื่อเลือกเพิ่ม</li><li>คลิกป่า ผลไม้ป่า หรือสายแร่ ชาวบ้านจะขนกลับมาหาขุนอินทร์ คลิกขวาที่นาที่สร้างเองเพื่อส่งคนไปทำนา</li><li>ใช้ไม้ 16 และแร่ 5 ตั้งศาลากลางด้วย H จากนั้น B เปิดแบบก่อสร้าง เลือกแบบแล้วคลิกพื้นสีเขียว คลิกอาคารเพื่ออัปเกรด</li><li>R รับคน · Z เลือกคนว่าง · H ศาลากลาง · U เลื่อนขั้น</li><li>สร้างโรงทหาร เลือกชาวบ้านแล้วกด F เพื่อฝึก</li><li>Tab สลับบังคับขุนศึกกับบัญชาเมือง · 1 เลือกขุนศึก · 2 กองทัพ · 3 ชาวบ้านทั้งหมด · G ดูผู้พลัดถิ่น</li><li>คลิกพื้นเพื่อเดิน คลิกศัตรูเพื่อสู้ คลิกผู้พลัดถิ่นเพื่อไปช่วย</li><li>WASD เลื่อนกล้อง · ล้อเมาส์ซูม · Space กลับเมือง · Esc บันทึกหรือพัก</li></ul><p>โหมดขุนศึก — WASD เดิน · Space ฟัน · Q พุ่งฟัน · E หรือคลิกขวากวาดรอบตัว · R ดื่มยา · I เพิ่มพลัง · F ให้ทหารตาม</p><p>ยึดธง 4 แห่ง ขึ้นเป็นราชธานี และกำจัดกองบุก กด M เพื่อดูแผนที่สงคราม</p>',[['กลับสู่เมือง',resume]]);
+ if(help)return show('help','บัญชาอโยธยา','<ul><li>มอนสเตอร์เริ่มล่าหลังออกคำสั่ง 12 วินาที กด J ดูจุดอันตราย หรือ T ส่งขุนอินทร์ไปสกัด</li><li>คลิกคนหรือลากกรอบเลือกกลุ่ม กด Shift เพื่อเลือกเพิ่ม</li><li>คลิกป่า ผลไม้ป่า หรือสายแร่ ชาวบ้านจะขนกลับมาหาขุนอินทร์ คลิกขวาที่นาที่สร้างเองเพื่อส่งคนไปทำนา</li><li>ใช้ไม้ 16 และแร่ 5 ตั้งศาลากลางด้วย H จากนั้น B เปิดแบบก่อสร้าง เลือกแบบแล้วคลิกพื้นสีเขียว คลิกอาคารเพื่ออัปเกรด</li><li>R รับคน · Z เลือกคนว่าง · H ศาลากลาง · U เลื่อนขั้น</li><li>สร้างโรงทหาร เลือกชาวบ้านแล้วกด F เพื่อฝึก</li><li>Tab สลับบังคับขุนศึกกับบัญชาเมือง · 1 เลือกขุนศึก · 2 กองทัพ · 3 ชาวบ้านทั้งหมด · G ดูผู้พลัดถิ่น</li><li>คลิกพื้นเพื่อเดิน คลิกศัตรูเพื่อสู้ คลิกผู้พลัดถิ่นเพื่อไปช่วย</li><li>WASD เลื่อนกล้อง · ล้อเมาส์ซูม · Space กลับเมือง · Esc บันทึกหรือพัก</li></ul><p>โหมดขุนศึก — WASD เดิน · Space ฟัน · Q พุ่งฟัน · E หรือคลิกขวากวาดรอบตัว · R ดื่มยา · I เพิ่มพลัง · F ให้ทหารตาม</p><p>ยึดธง 4 แห่ง ขึ้นเป็นราชธานี และกำจัดกองบุก กด M เพื่อดูแผนที่สงคราม</p>',[['กลับสู่เมือง',resume]]);
  const buttons=[['กลับสู่เมือง',resume],['บันทึกในเครื่อง',()=>menu(false,saveTown()?'บันทึกแล้วในเบราว์เซอร์นี้':'เบราว์เซอร์นี้ไม่อนุญาตให้บันทึก')]];
  if(data)buttons.push(['โหลดเมืองที่บันทึกไว้',()=>show('confirm','โหลดเมืองเดิม','<p>แทนที่เมืองปัจจุบันด้วยเมืองที่บันทึกไว้</p>',[['กลับ',()=>menu()],['โหลดเมือง',()=>loadTown(data)]])]);
- if(phase!=='peace')buttons.push([peaceful?'เปิดนับถอยหลังก่อนศึก':'พักการนับถอยหลังเพื่อสร้างเมือง',()=>{peaceful=!peaceful;resume();say(peaceful?'กดเริ่มศึกเมื่อพร้อม · ศึกที่เริ่มแล้วยังดำเนินต่อ':'เปิดการนับถอยหลังแล้ว')}]);
+ if(phase!=='peace')buttons.push([peaceful?'ให้ศัตรูกลับมาบุก':'พักการบุกเพื่อสร้างเมือง',()=>{peaceful=!peaceful;if(peaceful&&events.warning){events.warning=null;events.next=tune.warning}resume();say(peaceful?'ระงับฝูงใหม่ · ศัตรูในสนามยังโจมตีได้':'เปิดการนับถอยหลังแล้ว')}]);
  buttons.push(['วิธีเล่น',()=>menu(true)],[muted?'เปิดเสียง':'ปิดเสียง',()=>{muted=!muted;unlock();menu()}],['เริ่มใหม่',askReset]);
  show('pause','อโยธยา • สงครามหัวเมือง','<p>'+(info||ages[townAge()]+' · ชาวเมือง '+squad.length+' คน · ช่วยคนแล้ว '+savedPeople*2+' คน')+'</p>',buttons)
 }
